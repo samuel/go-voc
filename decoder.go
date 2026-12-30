@@ -2,9 +2,7 @@ package voc
 
 import (
 	"encoding/binary"
-	"errors"
 	"fmt"
-	"io"
 )
 
 const (
@@ -53,7 +51,8 @@ func NewDecoder(r *Reader) *Decoder {
 // Next returns the next decoded value or io.EOF. Sound and silence blocks are
 // returned as Audio; one block may produce several Audio values. Marker, Text,
 // RepeatStart, RepeatEnd, and UnknownBlock values are returned unchanged, in
-// file order. Repeats are not expanded. Errors are terminal.
+// file order. Repeats are not expanded. A partial frame at the end of a sound
+// is ignored. Errors are terminal.
 func (d *Decoder) Next() (any, error) {
 	if d.err != nil {
 		return nil, d.err
@@ -72,9 +71,6 @@ func (d *Decoder) next() (any, error) {
 			return Audio{SampleRate: d.sampleRate, Channels: d.channels, Samples: samples}, nil
 		}
 		block, err := d.r.Next()
-		if errors.Is(err, io.EOF) && len(d.pending) > 0 {
-			return nil, malformed("sound data ends with a partial frame")
-		}
 		if err != nil {
 			return nil, err
 		}
@@ -102,11 +98,9 @@ func (d *Decoder) next() (any, error) {
 	}
 }
 
-// start begins a new sound stream, resetting codec state.
+// start begins a new sound stream, resetting codec state and dropping any
+// partial frame left from the previous stream.
 func (d *Decoder) start(sd SoundData) error {
-	if len(d.pending) > 0 {
-		return malformed("sound data ends with a partial frame")
-	}
 	bits := sd.BitsPerSample
 	validBits := bits == 0 || bits == 8
 	maxChannels := 255

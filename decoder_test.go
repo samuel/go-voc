@@ -162,6 +162,17 @@ func TestDecoder(t *testing.T) {
 			},
 		},
 		{
+			name: "partial frames are ignored",
+			blocks: [][]byte{
+				testType9(8000, 16, 1, 4, 1, 0, 2),
+				testType9(8000, 8, 2, 0, 129, 129, 130),
+			},
+			want: []any{
+				Audio{SampleRate: 8000, Channels: 1, Samples: []int16{1}},
+				Audio{SampleRate: 8000, Channels: 2, Samples: []int16{256, 256}},
+			},
+		},
+		{
 			name:   "empty ADPCM payload",
 			blocks: [][]byte{testBlock(1, []byte{0xa6, 1})},
 		},
@@ -195,8 +206,6 @@ func TestDecoderErrors(t *testing.T) {
 		{"invalid ADPCM bit depth", [][]byte{testType9(8000, 4, 1, 3, 1)}, ErrMalformed},
 		{"invalid bit depth", [][]byte{testType9(8000, 99, 1, 0, 1)}, ErrMalformed},
 		{"invalid μ-law bit depth", [][]byte{testType9(8000, 16, 1, 7, 1)}, ErrMalformed},
-		{"partial frame at end", [][]byte{testType9(8000, 16, 1, 4, 1)}, ErrMalformed},
-		{"partial frame before sound", [][]byte{testType9(8000, 16, 1, 4, 1), testBlock(1, []byte{0, 0})}, ErrMalformed},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

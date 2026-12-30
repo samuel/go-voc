@@ -5,6 +5,7 @@ import (
 	"encoding/binary"
 	"encoding/hex"
 	"errors"
+	"io"
 	"io/fs"
 	"math"
 	"os"
@@ -87,31 +88,47 @@ func TestADPCMSteps(t *testing.T) {
 	}
 }
 
-// TestADPCMVariantsAgree decodes the same recording stored in all three
-// variants. The files are not distributed with the module.
-func TestADPCMVariantsAgree(t *testing.T) {
-	load := func(name string) []int16 {
+// TestADPCMMatchesOriginal compares ADPCM files with uncompressed versions of
+// the same recordings. The files are not distributed with the module.
+func TestADPCMMatchesOriginal(t *testing.T) {
+	load := func(t *testing.T, name string) []int16 {
 		path := filepath.Join(defaultCorpusDir, name)
 		if _, err := os.Stat(path); errors.Is(err, fs.ErrNotExist) {
 			t.Skipf("%s not found", path)
 		}
-		v, err := NewDecoder(openCorpusFile(t, path)).Next()
-		if err != nil {
-			t.Fatal(err)
+		d := NewDecoder(openCorpusFile(t, path))
+		var samples []int16
+		for {
+			v, err := d.Next()
+			if errors.Is(err, io.EOF) {
+				return samples
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if a, ok := v.(Audio); ok {
+				samples = append(samples, a.Samples...)
+			}
 		}
-		return v.(Audio).Samples
 	}
-	want := load("BBC_4BIT.VOC")
 	for _, tt := range []struct {
-		name string
-		min  float64
+		name, original string
+		min            float64
 	}{
-		{"BBC_3BIT.VOC", 0.9},
-		{"BBC_2BIT.VOC", 0.8},
+		{"BBC_4BIT.VOC", "BBC_8BIT.VOC", 0.98},
+		{"BBC_3BIT.VOC", "BBC_8BIT.VOC", 0.93},
+		{"BBC_2BIT.VOC", "BBC_8BIT.VOC", 0.8},
+		{"TAXI4BIT.VOC", "TAXI8BIT.VOC", 0.98},
+		{"TAXI3BIT.VOC", "TAXI8BIT.VOC", 0.93},
+		{"TAXI2BIT.VOC", "TAXI8BIT.VOC", 0.8},
 	} {
-		if got := correlation(load(tt.name), want); got < tt.min {
-			t.Errorf("%s: correlation with 4-bit = %.3f, want at least %.1f", tt.name, got, tt.min)
-		}
+		t.Run(tt.name, func(t *testing.T) {
+			got := correlation(load(t, tt.name), load(t, tt.original))
+			t.Logf("correlation = %.3f", got)
+			if got < tt.min {
+				t.Errorf("correlation = %.3f, want at least %.2f", got, tt.min)
+			}
+		})
 	}
 }
 

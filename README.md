@@ -148,8 +148,9 @@ converted by centering on 128 and shifting left 8 bits.
 
 `0x0200` matches FFmpeg's decoder but has not been tested with a real VOC file.
 
-Codecs that are not supported, and stereo 8-bit ADPCM, return
-`ErrUnsupportedCodec`. An invalid codec and bit-depth combination returns
+Codecs that are not supported return `ErrUnsupportedCodec`. So does stereo with
+`0x01`–`0x03`, because Creative's hardware guide defines those formats as mono
+and no stereo file is known. An invalid codec and bit-depth combination returns
 `ErrMalformed`; `Reader` itself rejects only a zero bit depth.
 
 Decoding is stream-level. Each type 1 or type 9 block starts a new stream, and
@@ -157,8 +158,8 @@ type 2 continuations extend it, including ADPCM state and frames split across
 blocks. The first byte of an 8-bit ADPCM stream is an unsigned 8-bit reference
 sample. Silence blocks produce zero-valued frames at their own sample rate with
 the current channel count and leave the stream unchanged. A continuation with
-no preceding sound block, or a stream that ends with a partial frame, is
-malformed. Repeats are not expanded.
+no preceding sound block is malformed. A partial frame at the end of a stream
+is ignored. Repeats are not expanded.
 
 ## Convert files
 
