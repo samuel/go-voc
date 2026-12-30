@@ -10,6 +10,8 @@ import (
 const (
 	codecPCM8   = 0x00
 	codecADPCM4 = 0x01
+	codecADPCM3 = 0x02
+	codecADPCM2 = 0x03
 	codecPCM16  = 0x04
 	codecALaw   = 0x06
 	codecULaw   = 0x07
@@ -27,7 +29,7 @@ type Audio struct {
 }
 
 // Decoder decodes the audio in a VOC file. It supports unsigned 8-bit PCM,
-// signed 16-bit PCM, A-law, μ-law, and mono Creative 4-bit ADPCM.
+// signed 16-bit PCM, A-law, μ-law, and mono Creative 4-bit, 3-bit, and 2-bit ADPCM.
 type Decoder struct {
 	r          *Reader
 	err        error
@@ -36,7 +38,7 @@ type Decoder struct {
 	sampleRate uint32
 	channels   int
 	pending    []byte // Encoded data not yet decoded.
-	adpcm      adpcm4
+	adpcm      adpcmDecoder
 }
 
 // NewDecoder returns a Decoder that reads blocks from r. The caller must not
@@ -102,30 +104,37 @@ func (d *Decoder) start(sd SoundData) error {
 	if len(d.pending) > 0 {
 		return malformed("sound data ends with a partial frame")
 	}
-	validBits := false
-	switch bits := sd.BitsPerSample; sd.CodecID {
+	bits := sd.BitsPerSample
+	validBits := bits == 0 || bits == 8
+	var format *adpcmFormat
+	switch sd.CodecID {
 	case codecPCM8, codecALaw, codecULaw:
-		validBits = bits == 0 || bits == 8
 	case codecPCM16:
 		validBits = bits == 0 || bits == 16
 	case codecADPCM4:
-		if sd.Channels != 1 {
-			return fmt.Errorf("%w: 0x%04x with %d channels", ErrUnsupportedCodec, sd.CodecID, sd.Channels)
-		}
-		// Accept both the compressed and the uncompressed depth.
-		validBits = bits == 0 || bits == 4 || bits == 8
+		format = adpcm4Format
+		validBits = validBits || bits == 4
+	case codecADPCM3:
+		format = adpcm3Format
+		validBits = validBits || bits == 3
+	case codecADPCM2:
+		format = adpcm2Format
+		validBits = validBits || bits == 2
 	default:
 		return fmt.Errorf("%w: 0x%04x", ErrUnsupportedCodec, sd.CodecID)
 	}
+	if format != nil && sd.Channels != 1 {
+		return fmt.Errorf("%w: 0x%04x with %d channels", ErrUnsupportedCodec, sd.CodecID, sd.Channels)
+	}
 	if !validBits {
-		return malformed("codec 0x%04x: invalid bits per sample %d", sd.CodecID, sd.BitsPerSample)
+		return malformed("codec 0x%04x: invalid bits per sample %d", sd.CodecID, bits)
 	}
 	d.started = true
 	d.codec = sd.CodecID
 	d.sampleRate = sd.SampleRate
 	d.channels = sd.Channels
 	d.pending = sd.Data
-	d.adpcm = adpcm4{}
+	d.adpcm = adpcmDecoder{format: format}
 	return nil
 }
 
@@ -153,7 +162,7 @@ func (d *Decoder) decodePending() []int16 {
 			samples[i] = int16(binary.LittleEndian.Uint16(data[2*i:]))
 		}
 		return samples
-	case codecADPCM4:
+	case codecADPCM4, codecADPCM3, codecADPCM2:
 		return d.adpcm.decode(data)
 	case codecALaw:
 		return decodeTable(alawTable, data)
@@ -178,46 +187,4 @@ func decodeTable(table *[256]int16, data []byte) []int16 {
 
 func pcm8To16(b byte) int16 {
 	return (int16(b) - 128) << 8
-}
-
-// adpcm4 holds Creative 4-bit ADPCM state. The first byte of a stream is an
-// unsigned 8-bit reference sample; each later byte holds two codes, high
-// nibble first.
-type adpcm4 struct {
-	started bool
-	sample  int // Last output, in unsigned 8-bit range.
-	step    int // Step level, 0 to 3.
-}
-
-func (a *adpcm4) decode(data []byte) []int16 {
-	samples := make([]int16, 0, 2*len(data))
-	if !a.started {
-		a.started = true
-		a.sample = int(data[0])
-		samples = append(samples, pcm8To16(data[0]))
-		data = data[1:]
-	}
-	for _, b := range data {
-		samples = append(samples, a.next(b>>4), a.next(b&0x0f))
-	}
-	return samples
-}
-
-func (a *adpcm4) next(code byte) int16 {
-	delta := int(code & 7)
-	diff := delta
-	if a.step > 0 {
-		diff = (2*delta + 1) << (a.step - 1)
-	}
-	if code&8 != 0 {
-		diff = -diff
-	}
-	a.sample = min(max(a.sample+diff, 0), 255)
-	switch {
-	case delta >= 5:
-		a.step = min(a.step+1, 3)
-	case delta == 0:
-		a.step = max(a.step-1, 0)
-	}
-	return pcm8To16(byte(a.sample))
 }
