@@ -50,35 +50,27 @@ func TestReadExternalCorpus(t *testing.T) {
 		}
 		rel = filepath.ToSlash(rel)
 		t.Run(rel, func(t *testing.T) {
-			f, err := os.Open(path)
-			if err != nil {
-				t.Fatal(err)
-			}
-			//nolint:errcheck // The file is only read.
-			defer f.Close()
-			r, err := NewReader(f)
-			if err != nil {
-				t.Fatal(err)
-			}
-			wantErr := expectedCorpusErrors[rel]
-			for {
-				_, err := r.Next()
-				if errors.Is(err, io.EOF) {
-					if wantErr != "" {
-						t.Fatalf("reached EOF, want error %q", wantErr)
+			t.Run("read", func(t *testing.T) {
+				r := openCorpusFile(t, path)
+				checkCorpusResult(t, expectedCorpusErrors[rel], func() error {
+					_, err := r.Next()
+					return err
+				})
+			})
+			t.Run("decode", func(t *testing.T) {
+				d := NewDecoder(openCorpusFile(t, path))
+				var samples int
+				checkCorpusResult(t, expectedCorpusErrors[rel], func() error {
+					v, err := d.Next()
+					if a, ok := v.(Audio); ok {
+						samples += len(a.Samples)
 					}
-					break
+					return err
+				})
+				if samples == 0 {
+					t.Error("no audio decoded")
 				}
-				if err != nil {
-					if wantErr == "" {
-						t.Fatalf("reading %s: %v", rel, err)
-					}
-					if err.Error() != wantErr {
-						t.Fatalf("reading %s error = %q, want %q", rel, err, wantErr)
-					}
-					return
-				}
-			}
+			})
 		})
 		return nil
 	})
@@ -87,6 +79,40 @@ func TestReadExternalCorpus(t *testing.T) {
 	}
 	if !found {
 		t.Errorf("no .voc files in %s", corpusDir)
+	}
+}
+
+func openCorpusFile(t *testing.T, path string) *Reader {
+	t.Helper()
+	f, err := os.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		//nolint:errcheck // The file is only read.
+		f.Close()
+	})
+	r, err := NewReader(f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return r
+}
+
+// checkCorpusResult calls next until it fails and checks the final error.
+// An empty wantErr means io.EOF.
+func checkCorpusResult(t *testing.T, wantErr string, next func() error) {
+	t.Helper()
+	var err error
+	for err == nil {
+		err = next()
+	}
+	if wantErr == "" {
+		if !errors.Is(err, io.EOF) {
+			t.Fatalf("error = %v, want io.EOF", err)
+		}
+	} else if err.Error() != wantErr {
+		t.Fatalf("error = %q, want %q", err, wantErr)
 	}
 }
 

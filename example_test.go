@@ -55,6 +55,50 @@ func ExampleNewReader() {
 	// audio: 11111 Hz, 1 channel(s), 0 bytes
 }
 
+func ExampleDecoder() {
+	file, err := os.Open("testdata/sfxdq-trimmed.voc")
+	if err != nil {
+		fmt.Println("opening file:", err)
+		return
+	}
+	//nolint:errcheck // The file is only read.
+	defer file.Close()
+
+	reader, err := voc.NewReader(file)
+	if err != nil {
+		fmt.Println("reading header:", err)
+		return
+	}
+	decoder := voc.NewDecoder(reader)
+	for {
+		value, err := decoder.Next()
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			fmt.Println("decoding:", err)
+			return
+		}
+		switch value := value.(type) {
+		case voc.Marker:
+			fmt.Println("marker:", value.ID)
+		case voc.Audio:
+			fmt.Printf("audio: %d Hz, %d channel(s), %d samples\n",
+				value.SampleRate, value.Channels, len(value.Samples))
+		}
+	}
+
+	// Output:
+	// marker: 8
+	// audio: 7407 Hz, 1 channel(s), 321 samples
+	// marker: 10
+	// audio: 7407 Hz, 1 channel(s), 459 samples
+	// marker: 11
+	// audio: 7407 Hz, 1 channel(s), 947 samples
+	// marker: 12
+	// audio: 7407 Hz, 1 channel(s), 963 samples
+}
+
 func createExampleVOC() (string, error) {
 	file, err := os.CreateTemp("", "voc-example-*.voc")
 	if err != nil {

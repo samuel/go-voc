@@ -11,6 +11,8 @@ const (
 	codecPCM8   = 0x00
 	codecADPCM4 = 0x01
 	codecPCM16  = 0x04
+	codecALaw   = 0x06
+	codecULaw   = 0x07
 )
 
 // maxDecodeBytes limits how much encoded data is decoded into one Audio value.
@@ -25,7 +27,7 @@ type Audio struct {
 }
 
 // Decoder decodes the audio in a VOC file. It supports unsigned 8-bit PCM,
-// signed 16-bit PCM, and mono Creative 4-bit ADPCM.
+// signed 16-bit PCM, A-law, μ-law, and mono Creative 4-bit ADPCM.
 type Decoder struct {
 	r          *Reader
 	err        error
@@ -102,7 +104,7 @@ func (d *Decoder) start(sd SoundData) error {
 	}
 	validBits := false
 	switch bits := sd.BitsPerSample; sd.CodecID {
-	case codecPCM8:
+	case codecPCM8, codecALaw, codecULaw:
 		validBits = bits == 0 || bits == 8
 	case codecPCM16:
 		validBits = bits == 0 || bits == 16
@@ -131,7 +133,7 @@ func (d *Decoder) start(sd SoundData) error {
 func (d *Decoder) decodePending() []int16 {
 	frameSize := 1
 	switch d.codec {
-	case codecPCM8:
+	case codecPCM8, codecALaw, codecULaw:
 		frameSize = max(d.channels, 1)
 	case codecPCM16:
 		frameSize = 2 * d.channels
@@ -153,6 +155,10 @@ func (d *Decoder) decodePending() []int16 {
 		return samples
 	case codecADPCM4:
 		return d.adpcm.decode(data)
+	case codecALaw:
+		return decodeTable(alawTable, data)
+	case codecULaw:
+		return decodeTable(ulawTable, data)
 	default:
 		samples := make([]int16, n)
 		for i, b := range data {
@@ -160,6 +166,14 @@ func (d *Decoder) decodePending() []int16 {
 		}
 		return samples
 	}
+}
+
+func decodeTable(table *[256]int16, data []byte) []int16 {
+	samples := make([]int16, len(data))
+	for i, b := range data {
+		samples[i] = table[b]
+	}
+	return samples
 }
 
 func pcm8To16(b byte) int16 {

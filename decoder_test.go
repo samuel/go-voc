@@ -78,6 +78,35 @@ func TestDecoder(t *testing.T) {
 			want: []any{Audio{SampleRate: 1953, Channels: 2, Samples: []int16{256, -256}}},
 		},
 		{
+			name:   "A-law in type 1",
+			blocks: [][]byte{testBlock(1, []byte{0xa6, 6, 0xd5, 0x55, 0xaa, 0x2a, 0xc5})},
+			want:   []any{Audio{SampleRate: 11111, Channels: 1, Samples: []int16{8, -8, 32256, -32256, 264}}},
+		},
+		{
+			name: "stereo μ-law frame split across blocks",
+			blocks: [][]byte{
+				testType9(8000, 8, 2, 7, 0xff, 0x80, 0x00),
+				testBlock(2, []byte{0xf0}),
+			},
+			want: []any{
+				Audio{SampleRate: 8000, Channels: 2, Samples: []int16{0, 32124}},
+				Audio{SampleRate: 8000, Channels: 2, Samples: []int16{-32124, 120}},
+			},
+		},
+		{
+			name: "rate, channel, and codec changes",
+			blocks: [][]byte{
+				testBlock(1, []byte{0xa6, 0, 129}),
+				testType9(44100, 16, 2, 4, 1, 0, 2, 0),
+				testType9(8000, 8, 1, 6, 0xd5),
+			},
+			want: []any{
+				Audio{SampleRate: 11111, Channels: 1, Samples: []int16{256}},
+				Audio{SampleRate: 44100, Channels: 2, Samples: []int16{1, 2}},
+				Audio{SampleRate: 8000, Channels: 1, Samples: []int16{8}},
+			},
+		},
+		{
 			name: "silence keeps the channel count",
 			blocks: [][]byte{
 				testBlock(3, []byte{1, 0, 0xa6}),
@@ -149,6 +178,7 @@ func TestDecoderErrors(t *testing.T) {
 		{"unknown codec", [][]byte{testBlock(1, []byte{0xa6, 9, 1})}, ErrUnsupportedCodec},
 		{"stereo ADPCM", [][]byte{testType9(8000, 4, 2, 1, 1)}, ErrUnsupportedCodec},
 		{"invalid bit depth", [][]byte{testType9(8000, 99, 1, 0, 1)}, ErrMalformed},
+		{"invalid μ-law bit depth", [][]byte{testType9(8000, 16, 1, 7, 1)}, ErrMalformed},
 		{"partial frame at end", [][]byte{testType9(8000, 16, 1, 4, 1)}, ErrMalformed},
 		{"partial frame before sound", [][]byte{testType9(8000, 16, 1, 4, 1), testBlock(1, []byte{0, 0})}, ErrMalformed},
 	}
@@ -180,6 +210,7 @@ func FuzzDecoder(f *testing.F) {
 	f.Add(testVOC(testBlock(1, []byte{0xa6, 0, 1}), testBlock(2, []byte{2})))
 	f.Add(testVOC(testBlock(1, []byte{0xa6, 1, 128, 0x7f}), testBlock(3, []byte{1, 0, 0xa6})))
 	f.Add(testVOC(testType9(8000, 16, 2, 4, 1, 2, 3, 4)))
+	f.Add(testVOC(testType9(8000, 8, 1, 6, 1, 2), testType9(8000, 8, 2, 7, 1, 2)))
 	f.Fuzz(func(t *testing.T, data []byte) {
 		r, err := NewReader(bytes.NewReader(data))
 		if err != nil {

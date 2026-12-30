@@ -141,8 +141,8 @@ converted by centering on 128 and shifting left 8 bits.
 | `0x02` | Creative 2.6-bit (3-bit) ADPCM | 1, 9 | 3 or 8 | Planned |
 | `0x03` | Creative 2-bit ADPCM | 1, 9 | 2 or 8 | Planned |
 | `0x04` | Signed 16-bit PCM | 1, 9 | 16 | Supported |
-| `0x06` | A-law | 1, 9 | 8 | Planned |
-| `0x07` | μ-law | 1, 9 | 8 | Planned |
+| `0x06` | A-law | 1, 9 | 8 | Supported |
+| `0x07` | μ-law | 1, 9 | 8 | Supported |
 | `0x0200` | Creative 16-bit to 4-bit ADPCM | 9 | 4 or 16 | Planned |
 
 Codecs that are not supported, and stereo 8-bit ADPCM, return
