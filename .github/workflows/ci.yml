@@ -32,6 +32,8 @@ jobs:
           fi
       - run: go test ./...
       - run: go vet ./...
+      - run: go test -run '^$' -fuzz '^FuzzReader$' -fuzztime 20s .
+      - run: go test -run '^$' -fuzz '^FuzzDecoder$' -fuzztime 20s .
 
   lint:
     runs-on: ubuntu-latest

@@ -15,7 +15,8 @@ The module requires Go 1.26 or newer.
 ## Read a file
 
 `NewReader` accepts an `io.ReadSeeker`, such as an `*os.File`. Call `Next` until
-it returns `io.EOF`:
+it returns `io.EOF`. Each value is a `Block`, one of the types listed below. The
+reader buffers its input, so the file position after `Next` is unspecified:
 
 ```go
 package main
@@ -181,6 +182,8 @@ still written and the command exits with status 1.
 `NewReader` accepts optional `Option`s. `WithMaxBlockSize` caps the accepted
 block payload size in bytes; blocks declaring a larger payload are rejected as
 `ErrMalformed`. The default allows the full 24-bit range (`voc.MaxBlockSize`).
+`NewReader` returns an error for a negative size. Blocks that extend past the
+end of the input are rejected before their payload is allocated.
 
 ## Errors and limits
 

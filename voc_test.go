@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -31,6 +32,7 @@ func TestReadExternalCorpus(t *testing.T) {
 		corpusDir = defaultCorpusDir
 	}
 
+	var found bool
 	err := filepath.WalkDir(corpusDir, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
@@ -41,6 +43,7 @@ func TestReadExternalCorpus(t *testing.T) {
 		if !strings.EqualFold(filepath.Ext(path), ".voc") {
 			return nil
 		}
+		found = true
 		rel, err := filepath.Rel(corpusDir, path)
 		if err != nil {
 			return err
@@ -51,7 +54,7 @@ func TestReadExternalCorpus(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			//nolint:errcheck
+			//nolint:errcheck // The file is only read.
 			defer f.Close()
 			r, err := NewReader(f)
 			if err != nil {
@@ -81,6 +84,9 @@ func TestReadExternalCorpus(t *testing.T) {
 	})
 	if err != nil {
 		t.Fatal(err)
+	}
+	if !found {
+		t.Errorf("no .voc files in %s", corpusDir)
 	}
 }
 
@@ -304,6 +310,10 @@ func TestNextRejectsMalformedBlocks(t *testing.T) {
 			blocks: [][]byte{testBlock(8, []byte{0, 0, 0, 0})},
 		},
 		{
+			name:   "type 8 followed by terminator",
+			blocks: [][]byte{testBlock(8, []byte{0, 0, 0, 0}), {0}},
+		},
+		{
 			name:   "type 9 size too small",
 			blocks: [][]byte{testBlockWithSize(9, 11, make([]byte, 11))},
 		},
@@ -398,6 +408,23 @@ func TestMaxBlockSize(t *testing.T) {
 	})
 }
 
+func TestNewReaderRejectsNegativeMaxBlockSize(t *testing.T) {
+	_, err := NewReader(bytes.NewReader(testVOC()), WithMaxBlockSize(-1))
+	if err == nil || errors.Is(err, ErrMalformed) {
+		t.Fatalf("NewReader() error = %v, want a non-malformed error", err)
+	}
+}
+
+func TestNewReaderReportsSeekErrors(t *testing.T) {
+	wantErr := errors.New("injected seek failure")
+	for failCall := range 3 {
+		input := &failingSeeker{ReadSeeker: bytes.NewReader(testVOC()), failCall: failCall, err: wantErr}
+		if _, err := NewReader(input); !errors.Is(err, wantErr) || errors.Is(err, ErrMalformed) {
+			t.Errorf("seek %d: NewReader() error = %v, want %v", failCall, err, wantErr)
+		}
+	}
+}
+
 func TestType9RejectsInvalidMetadata(t *testing.T) {
 	tests := []struct {
 		name   string
@@ -439,8 +466,7 @@ func TestType9RejectsInvalidMetadata(t *testing.T) {
 func TestNextAfterEOFOrError(t *testing.T) {
 	t.Run("repeated EOF", func(t *testing.T) {
 		data := append(testVOC(), 1, 2, 3)
-		input := bytes.NewReader(data)
-		r, err := NewReader(input)
+		r, err := NewReader(bytes.NewReader(data))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -448,13 +474,6 @@ func TestNextAfterEOFOrError(t *testing.T) {
 			if _, err := r.Next(); !errors.Is(err, io.EOF) {
 				t.Fatalf("Next() call %d error = %v, want io.EOF", i+1, err)
 			}
-		}
-		offset, err := input.Seek(0, io.SeekCurrent)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if offset != 27 {
-			t.Errorf("input offset = %d, want 27 (one-byte terminator consumed)", offset)
 		}
 	})
 
@@ -509,6 +528,24 @@ func TestMaximumBlockSizeShortInput(t *testing.T) {
 	}
 	if _, err := r.Next(); !errors.Is(err, ErrMalformed) || !errors.Is(err, io.ErrUnexpectedEOF) {
 		t.Fatalf("Next() error = %v, want malformed truncated payload", err)
+	}
+}
+
+func TestTruncatedBlockDoesNotAllocateDeclaredSize(t *testing.T) {
+	data := testVOCWithoutTerminator(testBlockWithSize(2, MaxBlockSize, nil))
+	r, err := NewReader(bytes.NewReader(data))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var before, after runtime.MemStats
+	runtime.ReadMemStats(&before)
+	_, err = r.Next()
+	runtime.ReadMemStats(&after)
+	if !errors.Is(err, ErrMalformed) || !errors.Is(err, io.ErrUnexpectedEOF) {
+		t.Fatalf("Next() error = %v, want malformed truncated payload", err)
+	}
+	if got := after.TotalAlloc - before.TotalAlloc; got > 1<<20 {
+		t.Errorf("Next() allocated %d bytes for a missing payload", got)
 	}
 }
 
@@ -603,8 +640,7 @@ func benchmarkReader(b *testing.B, data []byte) {
 	b.Helper()
 	b.SetBytes(int64(len(data)))
 	b.ReportAllocs()
-	b.ResetTimer()
-	for range b.N {
+	for b.Loop() {
 		reader, err := NewReader(bytes.NewReader(data))
 		if err != nil {
 			b.Fatal(err)
@@ -686,4 +722,18 @@ func (r *failingReadSeeker) Read(data []byte) (int, error) {
 
 func (r *failingReadSeeker) Seek(offset int64, whence int) (int64, error) {
 	return r.reader.Seek(offset, whence)
+}
+
+type failingSeeker struct {
+	io.ReadSeeker
+	failCall int // Zero-based Seek call that fails.
+	err      error
+}
+
+func (s *failingSeeker) Seek(offset int64, whence int) (int64, error) {
+	s.failCall--
+	if s.failCall < 0 {
+		return 0, s.err
+	}
+	return s.ReadSeeker.Seek(offset, whence)
 }
