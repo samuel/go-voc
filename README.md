@@ -1,5 +1,8 @@
 # voc
 
+[![CI](https://github.com/samuel/go-voc/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/samuel/go-voc/actions/workflows/ci.yml)
+[![Go Reference](https://pkg.go.dev/badge/samuelks.com/voc.svg)](https://pkg.go.dev/samuelks.com/voc)
+
 `samuelks.com/voc` is a Go reader for Creative Voice (`.VOC`) audio files. It
 validates the file header, exposes file content as typed blocks, and decodes
 the audio to 16-bit PCM. The `vocconvert` command converts VOC files to WAVE.
