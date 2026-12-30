@@ -15,6 +15,7 @@ const (
 	codecPCM16  = 0x04
 	codecALaw   = 0x06
 	codecULaw   = 0x07
+	codecCT     = 0x0200
 )
 
 // maxDecodeBytes limits how much encoded data is decoded into one Audio value.
@@ -29,7 +30,8 @@ type Audio struct {
 }
 
 // Decoder decodes the audio in a VOC file. It supports unsigned 8-bit PCM,
-// signed 16-bit PCM, A-law, μ-law, and mono Creative 4-bit, 3-bit, and 2-bit ADPCM.
+// signed 16-bit PCM, A-law, μ-law, mono Creative 8-bit ADPCM
+// (4-bit, 3-bit, and 2-bit codes), and mono or stereo Creative 16-bit ADPCM.
 type Decoder struct {
 	r          *Reader
 	err        error
@@ -39,6 +41,7 @@ type Decoder struct {
 	channels   int
 	pending    []byte // Encoded data not yet decoded.
 	adpcm      adpcmDecoder
+	ct         ctDecoder
 }
 
 // NewDecoder returns a Decoder that reads blocks from r. The caller must not
@@ -106,6 +109,7 @@ func (d *Decoder) start(sd SoundData) error {
 	}
 	bits := sd.BitsPerSample
 	validBits := bits == 0 || bits == 8
+	maxChannels := 255
 	var format *adpcmFormat
 	switch sd.CodecID {
 	case codecPCM8, codecALaw, codecULaw:
@@ -120,10 +124,16 @@ func (d *Decoder) start(sd SoundData) error {
 	case codecADPCM2:
 		format = adpcm2Format
 		validBits = validBits || bits == 2
+	case codecCT:
+		maxChannels = 2
+		validBits = bits == 4 || bits == 16
 	default:
 		return fmt.Errorf("%w: 0x%04x", ErrUnsupportedCodec, sd.CodecID)
 	}
-	if format != nil && sd.Channels != 1 {
+	if format != nil {
+		maxChannels = 1
+	}
+	if sd.Channels > maxChannels {
 		return fmt.Errorf("%w: 0x%04x with %d channels", ErrUnsupportedCodec, sd.CodecID, sd.Channels)
 	}
 	if !validBits {
@@ -135,6 +145,7 @@ func (d *Decoder) start(sd SoundData) error {
 	d.channels = sd.Channels
 	d.pending = sd.Data
 	d.adpcm = adpcmDecoder{format: format}
+	d.ct = newCTDecoder()
 	return nil
 }
 
@@ -164,6 +175,8 @@ func (d *Decoder) decodePending() []int16 {
 		return samples
 	case codecADPCM4, codecADPCM3, codecADPCM2:
 		return d.adpcm.decode(data)
+	case codecCT:
+		return d.ct.decode(data, d.channels)
 	case codecALaw:
 		return decodeTable(alawTable, data)
 	case codecULaw:

@@ -22,10 +22,10 @@ var (
 	adpcm3Format = &adpcmFormat{
 		signBit:    4,
 		raiseDelta: 3,
-		scale:      []int{0, 1, 2, 4, 5},
+		scale:      []int{0, 1, 2, 4, 8},
 		unpack: func(codes []byte, b byte) []byte {
-			// The third code has only its upper two bits stored.
-			return append(codes, b>>5, b>>2&7, b<<1&7)
+			// The third code stores only the sign and the low delta bit.
+			return append(codes, b>>5, b>>2&7, b&2<<1|b&1)
 		},
 	}
 	adpcm2Format = &adpcmFormat{

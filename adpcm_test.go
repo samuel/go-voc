@@ -4,12 +4,17 @@ import (
 	"crypto/sha256"
 	"encoding/binary"
 	"encoding/hex"
+	"errors"
+	"io/fs"
+	"math"
+	"os"
+	"path/filepath"
 	"slices"
 	"testing"
 )
 
 // TestADPCMReference decodes data that reaches almost every step and code. The
-// hashes come from a separate implementation based on published step tables.
+// hashes come from a separate implementation.
 func TestADPCMReference(t *testing.T) {
 	data := []byte{128}
 	for i := range 4096 {
@@ -21,7 +26,7 @@ func TestADPCMReference(t *testing.T) {
 		want   string
 	}{
 		{"4-bit", adpcm4Format, "f4ef92bdd8f89b32c9303135494846d1087e340c700ac5b1836b8ac32d8b24df"},
-		{"3-bit", adpcm3Format, "7420f49bd6738f57cf46529b0e0ca193d80797b844347c33c97d1ff4b57cbd22"},
+		{"3-bit", adpcm3Format, "7cbae87659fdf77d567d03f2f6b1846b083ca8e26ec71ea811c6c6153970c16d"},
 		{"2-bit", adpcm2Format, "6c070d16388a08e8fcadf12362cd3eee49d28ec4baffa2285cc8e9a2d10ce1e8"},
 	}
 	for _, tt := range tests {
@@ -48,17 +53,17 @@ func TestADPCMSteps(t *testing.T) {
 		want   []int // Unsigned 8-bit samples.
 	}{
 		{
-			// Codes 3, 1, 2(+0); then 7, 0, 0.
+			// Codes 3, 1, 1; then 7, 0, 0.
 			name:   "3-bit",
 			format: adpcm3Format,
 			data:   []byte{128, 0b011_001_01, 0b111_000_00},
-			want:   []int{128, 131, 134, 139, 132, 134, 135},
+			want:   []int{128, 131, 134, 137, 130, 132, 133},
 		},
 		{
 			name:   "3-bit maximum step",
 			format: adpcm3Format,
 			data:   []byte{10, 0b011_011_00, 0b011_011_00, 0b011_011_00, 0b011_011_00},
-			want:   []int{10, 13, 20, 22, 29, 43, 47, 61, 89, 94, 122, 157, 162},
+			want:   []int{10, 13, 20, 22, 29, 43, 47, 61, 89, 97, 125, 181, 189},
 		},
 		{
 			// Codes 1, 1, 1, 1; 1, 1, 0, 2; then 3, 3, 3, 3.
@@ -80,4 +85,47 @@ func TestADPCMSteps(t *testing.T) {
 			}
 		})
 	}
+}
+
+// TestADPCMVariantsAgree decodes the same recording stored in all three
+// variants. The files are not distributed with the module.
+func TestADPCMVariantsAgree(t *testing.T) {
+	load := func(name string) []int16 {
+		path := filepath.Join(defaultCorpusDir, name)
+		if _, err := os.Stat(path); errors.Is(err, fs.ErrNotExist) {
+			t.Skipf("%s not found", path)
+		}
+		v, err := NewDecoder(openCorpusFile(t, path)).Next()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return v.(Audio).Samples
+	}
+	want := load("BBC_4BIT.VOC")
+	for _, tt := range []struct {
+		name string
+		min  float64
+	}{
+		{"BBC_3BIT.VOC", 0.9},
+		{"BBC_2BIT.VOC", 0.8},
+	} {
+		if got := correlation(load(tt.name), want); got < tt.min {
+			t.Errorf("%s: correlation with 4-bit = %.3f, want at least %.1f", tt.name, got, tt.min)
+		}
+	}
+}
+
+func correlation(a, b []int16) float64 {
+	n := min(len(a), len(b))
+	var sumA, sumB, sumAA, sumBB, sumAB float64
+	for i := range n {
+		x, y := float64(a[i]), float64(b[i])
+		sumA += x
+		sumB += y
+		sumAA += x * x
+		sumBB += y * y
+		sumAB += x * y
+	}
+	c := float64(n)
+	return (c*sumAB - sumA*sumB) / math.Sqrt((c*sumAA-sumA*sumA)*(c*sumBB-sumB*sumB))
 }

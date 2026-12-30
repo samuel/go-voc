@@ -190,6 +190,8 @@ func TestDecoderErrors(t *testing.T) {
 		{"stereo 4-bit ADPCM", [][]byte{testType9(8000, 4, 2, 1, 1)}, ErrUnsupportedCodec},
 		{"stereo 3-bit ADPCM", [][]byte{testBlock(8, []byte{0, 0, 2, 1}), testBlock(1, []byte{0, 2, 1})}, ErrUnsupportedCodec},
 		{"stereo 2-bit ADPCM", [][]byte{testType9(8000, 2, 2, 3, 1)}, ErrUnsupportedCodec},
+		{"16-bit ADPCM with three channels", [][]byte{testType9(8000, 16, 3, 0x0200, 1)}, ErrUnsupportedCodec},
+		{"invalid 16-bit ADPCM bit depth", [][]byte{testType9(8000, 8, 1, 0x0200, 1)}, ErrMalformed},
 		{"invalid ADPCM bit depth", [][]byte{testType9(8000, 4, 1, 3, 1)}, ErrMalformed},
 		{"invalid bit depth", [][]byte{testType9(8000, 99, 1, 0, 1)}, ErrMalformed},
 		{"invalid μ-law bit depth", [][]byte{testType9(8000, 16, 1, 7, 1)}, ErrMalformed},
@@ -226,6 +228,7 @@ func FuzzDecoder(f *testing.F) {
 	f.Add(testVOC(testType9(8000, 16, 2, 4, 1, 2, 3, 4)))
 	f.Add(testVOC(testType9(8000, 8, 1, 6, 1, 2), testType9(8000, 8, 2, 7, 1, 2)))
 	f.Add(testVOC(testBlock(1, []byte{0xa6, 2, 128, 0x7f}), testBlock(1, []byte{0xa6, 3, 128, 0x7f})))
+	f.Add(testVOC(testType9(8000, 16, 2, 0x0200, 1, 2), testBlock(2, []byte{0x7f})))
 	f.Fuzz(func(t *testing.T, data []byte) {
 		r, err := NewReader(bytes.NewReader(data))
 		if err != nil {

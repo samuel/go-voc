@@ -138,15 +138,14 @@ converted by centering on 128 and shifting left 8 bits.
 | --- | --- | --- | --- | --- |
 | `0x00` | Unsigned 8-bit PCM | 1, 9 | 8 | Supported |
 | `0x01` | Creative 4-bit ADPCM | 1, 9 | 4 or 8 | Supported (mono) |
-| `0x02` | Creative 2.6-bit (3-bit) ADPCM | 1, 9 | 3 or 8 | Unverified (mono) |
-| `0x03` | Creative 2-bit ADPCM | 1, 9 | 2 or 8 | Unverified (mono) |
+| `0x02` | Creative 2.6-bit (3-bit) ADPCM | 1, 9 | 3 or 8 | Supported (mono) |
+| `0x03` | Creative 2-bit ADPCM | 1, 9 | 2 or 8 | Supported (mono) |
 | `0x04` | Signed 16-bit PCM | 1, 9 | 16 | Supported |
 | `0x06` | A-law | 1, 9 | 8 | Supported |
 | `0x07` | μ-law | 1, 9 | 8 | Supported |
-| `0x0200` | Creative 16-bit to 4-bit ADPCM | 9 | 4 or 16 | Planned |
+| `0x0200` | Creative 16-bit to 4-bit ADPCM | 9 | 4 or 16 | Supported (mono, stereo) |
 
-The unverified codecs follow published step tables but have not been tested
-with real files. Please open an issue if you have samples.
+`0x0200` matches FFmpeg's decoder but has not been tested with a real VOC file.
 
 Codecs that are not supported, and stereo 8-bit ADPCM, return
 `ErrUnsupportedCodec`. An invalid codec and bit-depth combination returns
