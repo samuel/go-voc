@@ -1,8 +1,8 @@
 # voc
 
 `samuelks.com/voc` is a Go reader for Creative Voice (`.VOC`) audio files. It
-validates the file header and exposes file content as typed blocks. It does not
-write VOC files, decode audio codecs, or play audio.
+validates the file header, exposes file content as typed blocks, and decodes
+common codecs to 16-bit PCM. It does not write VOC files or play audio.
 
 ## Install
 
@@ -106,40 +106,75 @@ func main() {
 - `Header.Version` contains `[major, minor]`. The value is exposed but is not
   used to gate parsing of block types.
 
-## Codec contract
+## Decode audio
 
-The decoding API is not implemented yet. This section records the contract it
-will follow, and the status column shows what is supported today.
+`NewDecoder` wraps a `Reader`. Its `Next` method returns `Audio` values for
+sound and silence blocks, and returns `Marker`, `Text`, `RepeatStart`,
+`RepeatEnd`, and `UnknownBlock` values unchanged, in file order. Large blocks
+produce several `Audio` values.
+
+```go
+decoder := voc.NewDecoder(reader)
+for {
+	value, err := decoder.Next()
+	if errors.Is(err, io.EOF) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if audio, ok := value.(voc.Audio); ok {
+		play(audio.SampleRate, audio.Channels, audio.Samples)
+	}
+}
+```
 
 Decoded output is interleaved signed 16-bit linear PCM (`[]int16`), with the
-sample rate and channel count taken from the block. Unsigned 8-bit PCM is
-converted to signed by centering on 128 and shifting left 8 bits. A-law,
-μ-law, and ADPCM output is expanded to 16-bit linear PCM. The source bit depth
-stays in `SoundData.BitsPerSample` for type 9 blocks.
+sample rate and channel count taken from the block. Unsigned 8-bit samples are
+converted by centering on 128 and shifting left 8 bits.
 
-| Codec ID | Name | Valid in | Source bits | Status |
+| Codec ID | Name | Valid in | Bits per sample (type 9) | Status |
 | --- | --- | --- | --- | --- |
-| `0x00` | Unsigned 8-bit PCM | 1, 9 | 8 | Planned |
-| `0x01` | Creative 4-bit ADPCM | 1, 9 | 4 | Planned |
-| `0x02` | Creative 2.6-bit (3-bit) ADPCM | 1, 9 | 3 | Planned |
-| `0x03` | Creative 2-bit ADPCM | 1, 9 | 2 | Planned |
-| `0x04` | Signed 16-bit PCM | 9 | 16 | Planned |
+| `0x00` | Unsigned 8-bit PCM | 1, 9 | 8 | Supported |
+| `0x01` | Creative 4-bit ADPCM | 1, 9 | 4 or 8 | Supported (mono) |
+| `0x02` | Creative 2.6-bit (3-bit) ADPCM | 1, 9 | 3 or 8 | Planned |
+| `0x03` | Creative 2-bit ADPCM | 1, 9 | 2 or 8 | Planned |
+| `0x04` | Signed 16-bit PCM | 1, 9 | 16 | Supported |
 | `0x06` | A-law | 1, 9 | 8 | Planned |
 | `0x07` | μ-law | 1, 9 | 8 | Planned |
-| `0x0200` | Creative 16-bit to 4-bit ADPCM | 9 | 16 | Planned |
+| `0x0200` | Creative 16-bit to 4-bit ADPCM | 9 | 4 or 16 | Planned |
 
-Type 1 cannot express a bit depth, so codec `0x04` and `0x0200` in a type 1
-block are malformed. Codec IDs outside this table are reported as
-`ErrUnsupportedCodec` when decoding, and invalid codec and bit-depth
-combinations are reported as `ErrMalformed`.
+Codecs that are not supported, and stereo 8-bit ADPCM, return
+`ErrUnsupportedCodec`. An invalid codec and bit-depth combination returns
+`ErrMalformed`; `Reader` itself rejects only a zero bit depth.
 
-Decoding is stream-level, not block-level. A decoder holds the codec
-parameters from the most recent type 1 or type 9 block and the ADPCM
-predictor state for each channel. Each type 1 or type 9 block starts a new
-ADPCM stream. Type 2 continuations extend the current stream and continue the
-ADPCM state. Silence blocks output zero-valued frames at the declared rate and
-leave ADPCM state unchanged. A continuation with no preceding sound block is
-malformed. Container parsing stays in `Reader`, which the decoder wraps.
+Decoding is stream-level. Each type 1 or type 9 block starts a new stream, and
+type 2 continuations extend it, including ADPCM state and frames split across
+blocks. The first byte of an 8-bit ADPCM stream is an unsigned 8-bit reference
+sample. Silence blocks produce zero-valued frames at their own sample rate with
+the current channel count and leave the stream unchanged. A continuation with
+no preceding sound block, or a stream that ends with a partial frame, is
+malformed. Repeats are not expanded.
+
+## Convert files
+
+`vocconvert` converts VOC files to 16-bit PCM WAVE files:
+
+```sh
+go run ./cmd/vocconvert -o out recording.voc
+```
+
+| Flag | Meaning |
+| --- | --- |
+| `-o` | Existing output directory. The default is the current directory. |
+| `-format` | Output format. Only `wav` is supported. |
+| `-split` | Start a new output file at each marker. |
+| `-force` | Overwrite existing files. |
+
+A new output file is also started when the sample rate or channel count
+changes. Multiple outputs are numbered, such as `recording-01.wav`. Repeated
+sections are written once. If a file is damaged, the audio before the error is
+still written and the command exits with status 1.
 
 ## Options
 
@@ -158,14 +193,13 @@ rejected as malformed.
 After `Next` returns a non-EOF error, that reader is terminal and later calls
 return the same error. Clean EOF can be queried repeatedly.
 
-Audio payloads remain encoded for the caller to handle. Repeat blocks,
-markers, silence, text, and continuations are exposed as metadata; the package
-does not expand loops or assemble a decoded audio stream.
+`Reader` leaves audio payloads encoded; use `Decoder` for PCM. Neither expands
+repeat loops.
 
 ## Development
 
-The default test suite uses synthetic VOC fixtures generated in the tests and
-does not require external sample files:
+The default test suite uses synthetic VOC fixtures generated in the tests and a
+few short sample files in `testdata`:
 
 ```sh
 go test ./...
@@ -174,16 +208,19 @@ golangci-lint run ./...
 go test -run '^$' -bench 'BenchmarkReader' -benchmem
 ```
 
-An optional external corpus scan can be run by setting `VOC_TESTDATA` to a
-directory containing `.voc` files:
+`TestReadExternalCorpus` also scans real `.voc` files when they are available.
+It uses the `voc-samples-extra` directory in the repository root if it exists,
+and is skipped otherwise. Set `VOC_TESTDATA` to use a different directory:
 
 ```sh
 VOC_TESTDATA=/path/to/voc-samples go test ./... -run TestReadExternalCorpus
 ```
 
 The optional corpus is not distributed with this module because its samples do
-not have a confirmed redistribution license. Generated test fixtures are
-maintained separately in the Go test code.
+not have a confirmed redistribution license.
+
+The files in `testdata` are short, generic sounds. Their origin and authors are
+unknown. `sfxdq-trimmed.voc` contains four sounds from a longer file.
 
 ## License
 

@@ -25,7 +25,7 @@ type Header struct {
 }
 
 // SoundData describes audio metadata and the encoded payload from block types 1 and 9.
-// This package does not decode the audio payload.
+// Use Decoder to decode the audio payload.
 type SoundData struct {
 	SampleRate    uint32 // Samples per second.
 	Channels      int    // Number of audio channels.

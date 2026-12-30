@@ -13,6 +13,9 @@ import (
 	"testing"
 )
 
+// defaultCorpusDir is an optional local directory of VOC samples that is not distributed with the module.
+const defaultCorpusDir = "voc-samples-extra"
+
 // expectedCorpusErrors records malformed samples and the exact parser error they should produce.
 var expectedCorpusErrors = map[string]string{
 	// vphorse.voc ends with a type 8 block declaring 2,560 bytes instead of the required 4.
@@ -22,7 +25,10 @@ var expectedCorpusErrors = map[string]string{
 func TestReadExternalCorpus(t *testing.T) {
 	corpusDir := os.Getenv("VOC_TESTDATA")
 	if corpusDir == "" {
-		t.Skip("set VOC_TESTDATA to scan an external VOC corpus")
+		if _, err := os.Stat(defaultCorpusDir); errors.Is(err, fs.ErrNotExist) {
+			t.Skipf("%s not found; set VOC_TESTDATA to scan an external VOC corpus", defaultCorpusDir)
+		}
+		corpusDir = defaultCorpusDir
 	}
 
 	err := filepath.WalkDir(corpusDir, func(path string, d fs.DirEntry, err error) error {
