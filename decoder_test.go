@@ -235,6 +235,7 @@ func FuzzDecoder(f *testing.F) {
 			return
 		}
 		d := NewDecoder(r)
+		var decoded int
 		for range len(data) + 1 {
 			v, err := d.Next()
 			if errors.Is(err, io.EOF) || errors.Is(err, ErrMalformed) || errors.Is(err, ErrUnsupportedCodec) {
@@ -243,10 +244,71 @@ func FuzzDecoder(f *testing.F) {
 			if err != nil {
 				t.Fatalf("unexpected error: %v", err)
 			}
-			if a, ok := v.(Audio); ok && (len(a.Samples) == 0 || len(a.Samples)%a.Channels != 0) {
-				t.Fatalf("invalid audio: %d samples, %d channels", len(a.Samples), a.Channels)
+			a, ok := v.(Audio)
+			if !ok {
+				continue
+			}
+			if a.SampleRate == 0 || a.Channels == 0 || len(a.Samples) == 0 || len(a.Samples)%a.Channels != 0 {
+				t.Fatalf("invalid audio: %d Hz, %d samples, %d channels", a.SampleRate, len(a.Samples), a.Channels)
+			}
+			if a.Silent {
+				if len(a.Samples) > 65536*a.Channels {
+					t.Fatalf("silence has %d samples for %d channels", len(a.Samples), a.Channels)
+				}
+				continue
+			}
+			// 2-bit ADPCM expands the most, to four samples per byte.
+			decoded += len(a.Samples)
+			if decoded > 4*len(data) {
+				t.Fatalf("decoded %d samples from %d input bytes", decoded, len(data))
 			}
 		}
 		t.Fatal("Next() did not terminate within the input-size bound")
 	})
+}
+
+func BenchmarkDecoder(b *testing.B) {
+	payload := make([]byte, 1<<20)
+	for i := range payload {
+		payload[i] = byte(i*i*31 + i>>3)
+	}
+	benchmarks := []struct {
+		name  string
+		codec uint16
+		bits  byte
+	}{
+		{"PCM8", codecPCM8, 8},
+		{"PCM16", codecPCM16, 16},
+		{"ALaw", codecALaw, 8},
+		{"ULaw", codecULaw, 8},
+		{"ADPCM4", codecADPCM4, 4},
+		{"ADPCM3", codecADPCM3, 3},
+		{"ADPCM2", codecADPCM2, 2},
+		{"CT", codecCT, 16},
+	}
+	for _, bb := range benchmarks {
+		b.Run(bb.name, func(b *testing.B) {
+			data := testVOC(testType9(44100, bb.bits, 1, bb.codec, payload...))
+			b.ReportAllocs()
+			var samples int
+			for b.Loop() {
+				r, err := NewReader(bytes.NewReader(data))
+				if err != nil {
+					b.Fatal(err)
+				}
+				d := NewDecoder(r)
+				for {
+					v, err := d.Next()
+					if errors.Is(err, io.EOF) {
+						break
+					}
+					if err != nil {
+						b.Fatal(err)
+					}
+					samples += len(v.(Audio).Samples)
+				}
+			}
+			b.ReportMetric(float64(samples)/1e6/b.Elapsed().Seconds(), "Msamples/s")
+		})
+	}
 }

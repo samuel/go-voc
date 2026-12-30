@@ -2,7 +2,8 @@
 
 `samuelks.com/voc` is a Go reader for Creative Voice (`.VOC`) audio files. It
 validates the file header, exposes file content as typed blocks, and decodes
-common codecs to 16-bit PCM. It does not write VOC files or play audio.
+the audio to 16-bit PCM. The `vocconvert` command converts VOC files to WAVE.
+The package does not write VOC files or play audio.
 
 ## Install
 
@@ -195,11 +196,13 @@ wrapped so callers can inspect them with `errors.Is` or `errors.As`. Type 9
 blocks with a zero sample rate, channel count, or bits-per-sample value are
 rejected as malformed.
 
-After `Next` returns a non-EOF error, that reader is terminal and later calls
-return the same error. Clean EOF can be queried repeatedly.
+`errors.Is(err, voc.ErrUnsupportedCodec)` identifies audio that `Decoder` cannot
+decode. `Reader` still returns such blocks with their encoded data.
 
-`Reader` leaves audio payloads encoded; use `Decoder` for PCM. Neither expands
-repeat loops.
+After `Next` returns an error, later calls on the same `Reader` or `Decoder`
+return that error, including `io.EOF`.
+
+Neither `Reader` nor `Decoder` expands repeat loops or resamples audio.
 
 ## Development
 
@@ -210,7 +213,9 @@ few short sample files in `testdata`:
 go test ./...
 go vet ./...
 golangci-lint run ./...
-go test -run '^$' -bench 'BenchmarkReader' -benchmem
+go test -run '^$' -bench . -benchmem .
+go test -run '^$' -fuzz '^FuzzReader$' -fuzztime 20s .
+go test -run '^$' -fuzz '^FuzzDecoder$' -fuzztime 20s .
 ```
 
 `TestReadExternalCorpus` also scans real `.voc` files when they are available.
